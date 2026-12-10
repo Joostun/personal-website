@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Real-Time Dedup and Compression</title>
+<meta name="description" content="Content-defined chunking on the FPGA plus SHA-256 dedup and parallel LZW on the ARM cores of an Ultra96, encoding a live network stream at 367.5 Mb/s.">
+<link rel="stylesheet" href="writeup.css">
+<style>
+  .diagram { width: 100%; height: auto; display: block; }
+  .diagram .box { fill: var(--paper); stroke: var(--ink); stroke-width: 3; }
+  .diagram .hw { fill: #fbf0c8; stroke: var(--ink); stroke-width: 3; }
+  .diagram .lz { fill: #eaf3f9; stroke: var(--ink); stroke-width: 2.5; }
+  .diagram .lbl { font: 700 16px var(--body); fill: var(--ink); }
+  .diagram .sm { font: 400 13px var(--body); fill: #555; }
+  .diagram .core { font: 600 13px var(--body); fill: #3b7fb0; }
+  .diagram .wire { stroke: var(--ink); stroke-width: 2.5; fill: none; }
+  .diagram .dup { stroke: #c8452f; stroke-width: 2.5; fill: none; stroke-dasharray: 7 5; }
+  .diagram .dupl { font: 700 13px var(--body); fill: #c8452f; paint-order: stroke; stroke: #fff; stroke-width: 6px; stroke-linejoin: round; }
+  .scroll { overflow-x: auto; }
+  .scroll svg { min-width: 640px; }
+</style>
+</head>
+<body>
+
+<nav class="bar">
+  <a href="../#dedup">&larr; Back</a>
+  <a href="../">Justin Yu</a>
+</nav>
+
+<main>
+  <header class="hero">
+    <span class="tag" style="background: var(--sun)">SoC</span>
+    <h1>Real-time dedup and compression</h1>
+    <p class="lede">An Ultra96 board receives a file over Ethernet and encodes it as it arrives: content-defined chunking, SHA-256 deduplication and LZW compression. The output is byte-identical to the reference encoder, and nothing may be dropped.</p>
+    <div class="stats">
+      <div class="stat"><b>367.5 Mb/s</b><span>guaranteed live, worst file</span></div>
+      <div class="stat"><b>3.2&times;</b><span>over the previous milestone</span></div>
+      <div class="stat"><b>0%</b><span>packet loss</span></div>
+      <div class="stat"><b>II = 1</b><span>FPGA chunking kernel, 150 MHz</span></div>
+    </div>
+  </header>
+
+  <section class="panel">
+    <h2>The system</h2>
+    <div class="scroll">
+    <svg class="diagram" viewBox="0 0 920 210" role="img" aria-label="Ethernet packets fill a batch ring on core 0. The FPGA finds chunk boundaries. Core 1 hashes and deduplicates. Three LZW workers on cores 1 to 3 compress unique chunks. A reorder stage writes output in order. Duplicate chunks skip LZW as a 4-byte reference.">
+      <defs>
+        <marker id="ar" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#000"/></marker>
+        <marker id="arR" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#c8452f"/></marker>
+      </defs>
+
+      <!-- duplicates skip LZW -->
+      <path class="dup" d="M540 70 C540 22, 844 22, 844 66" marker-end="url(#arR)"/>
+      <text class="dupl" x="692" y="36" text-anchor="middle">seen before: 4-byte reference</text>
+
+      <rect class="box" x="20" y="70" width="128" height="90" rx="4"/>
+      <text class="lbl" x="84" y="110" text-anchor="middle">Ethernet</text>
+      <text class="sm" x="84" y="130" text-anchor="middle">UDP packets</text>
+      <text class="core" x="84" y="186" text-anchor="middle">IRQ on core 3</text>
+
+      <rect class="box" x="172" y="70" width="128" height="90" rx="4"/>
+      <text class="lbl" x="236" y="110" text-anchor="middle">Batch ring</text>
+      <text class="sm" x="236" y="130" text-anchor="middle">512 &times; 256 KiB</text>
+      <text class="core" x="236" y="186" text-anchor="middle">core 0</text>
+
+      <rect class="hw" x="324" y="70" width="128" height="90" rx="4"/>
+      <text class="lbl" x="388" y="110" text-anchor="middle">Chunking</text>
+      <text class="sm" x="388" y="130" text-anchor="middle">rolling hash</text>
+      <text class="core" x="388" y="186" text-anchor="middle">FPGA fabric</text>
+
+      <rect class="box" x="476" y="70" width="128" height="90" rx="4"/>
+      <text class="lbl" x="540" y="110" text-anchor="middle">SHA-256</text>
+      <text class="sm" x="540" y="130" text-anchor="middle">+ dedup</text>
+      <text class="core" x="540" y="186" text-anchor="middle">core 1</text>
+
+      <rect class="lz" x="628" y="66" width="128" height="27" rx="4"/>
+      <text class="lbl" x="692" y="85" text-anchor="middle">LZW 1</text>
+      <rect class="lz" x="628" y="101" width="128" height="27" rx="4"/>
+      <text class="lbl" x="692" y="120" text-anchor="middle">LZW 2</text>
+      <rect class="lz" x="628" y="136" width="128" height="27" rx="4"/>
+      <text class="lbl" x="692" y="155" text-anchor="middle">LZW 3</text>
+      <text class="core" x="692" y="186" text-anchor="middle">cores 1&ndash;3</text>
+
+      <rect class="box" x="780" y="70" width="128" height="90" rx="4"/>
+      <text class="lbl" x="844" y="110" text-anchor="middle">Reorder</text>
+      <text class="sm" x="844" y="130" text-anchor="middle">+ output</text>
+      <text class="core" x="844" y="186" text-anchor="middle">core 1</text>
+
+      <g class="wire">
+        <path d="M148 115 H168" marker-end="url(#ar)"/><path d="M300 115 H320" marker-end="url(#ar)"/>
+        <path d="M452 115 H472" marker-end="url(#ar)"/><path d="M604 115 H624" marker-end="url(#ar)"/>
+        <path d="M756 115 H776" marker-end="url(#ar)"/>
+      </g>
+    </svg>
+    </div>
+    <ul class="dense">
+      <li><strong>Chunking on the FPGA:</strong> it touches every byte and is a fixed recurrence, so it pipelines to II&nbsp;=&nbsp;1. The kernel runs at 885&ndash;974 Mb/s on 5.5% of the LUTs and one DSP.</li>
+      <li><strong>LZW in software:</strong> it was the largest cost on one core (2.56 s vs. 1.57 s for chunking and 0.39 s for SHA-256), but its dictionary lookups depend on the data, so it pipelines poorly in HLS. Instead, three workers share one job queue, each with a 128 KiB dictionary packed one entry per 64-bit word so a lookup is one cache line.</li>
+      <li><strong>Every stage overlaps:</strong> a three-stage ring replaced a per-batch barrier, which alone took file-mode throughput from 222 to 410 Mb/s. A simple max-of-stages model predicts the measured rate to within 2.1%.</li>
+    </ul>
+  </section>
+
+  <section class="panel">
+    <h2>The bottleneck was the network</h2>
+    <p>At 388 Mb/s the board was dropping a quarter of its packets while the CPUs had room to spare. Interrupt and socket counters showed the USB-Ethernet interrupt fighting the receive thread for core 0.</p>
+    <div class="tbl"><table>
+      <tr><th>Fix tried</th><th class="n">Packet loss</th></tr>
+      <tr><td>Before: interrupt on core 0, 32-batch ring</td><td class="n">22.6&ndash;25.3%</td></tr>
+      <tr><td>Interrupt moved to core 3</td><td class="n">0.2&ndash;1.9%</td></tr>
+      <tr><td>Spreading receive work over cores 1&ndash;3</td><td class="n">6.1&ndash;6.3%</td></tr>
+      <tr><td>Larger IP reassembly buffers</td><td class="n">0.9&ndash;2.5%</td></tr>
+      <tr class="pick"><td>Interrupt on core 3 + 512-batch ring</td><td class="n">0%</td></tr>
+    </table></div>
+    <p>The socket buffer was also silently capped at about 200 KiB instead of the 4 MB asked for. Forcing 16 MB closed the last gap.</p>
+  </section>
+
+  <section class="panel">
+    <h2>Results</h2>
+    <p>Live throughput, with the goal at 400 Mb/s:</p>
+    <div class="bars" role="img" aria-label="Live throughput: previous milestone 113.3 Mb/s, one-core software 144, final on worst file 367.5, final on the other files 391">
+      <div class="bar-row"><span>Previous milestone</span><div class="bar-track"><div class="bar-fill" style="width:28.3%"></div></div><b>113</b></div>
+      <div class="bar-row"><span>One-core software</span><div class="bar-track"><div class="bar-fill" style="width:36%"></div></div><b>144</b></div>
+      <div class="bar-row pick"><span>Final, worst file</span><div class="bar-track"><div class="bar-fill" style="width:91.9%"></div></div><b>367.5</b></div>
+      <div class="bar-row"><span>Final, other files</span><div class="bar-track"><div class="bar-fill" style="width:97.8%"></div></div><b>391</b></div>
+    </div>
+    <div class="tbl"><table>
+      <tr><th>Input</th><th class="n">Duplicate chunks</th><th class="n">Ratio</th></tr>
+      <tr><td>Linux kernel image</td><td class="n">60%</td><td class="n">1.95&times;</td></tr>
+      <tr><td>GTK+ source</td><td class="n">14%</td><td class="n">2.21&times;</td></tr>
+      <tr><td>Linux source</td><td class="n">49%</td><td class="n">3.46&times;</td></tr>
+    </table></div>
+    <p>Every passing run matched the reference byte for byte and decoded back cleanly, at about 9.1 W on the board.</p>
+  </section>
+
+  <p class="back"><a href="../#dedup">&larr; Back to the site</a></p>
+</main>
+</body>
+</html>

@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CMAC Dot-Product Engine</title>
+<meta name="description" content="An NVDLA CMAC-based dot-product engine with 32 signed 8x8 MACs per cycle, taken from RTL to signed-off layout in a 45 nm process.">
+<link rel="stylesheet" href="writeup.css">
+<style>
+  .diagram { width: 100%; height: auto; display: block; }
+  .diagram .box { fill: var(--paper); stroke: var(--ink); stroke-width: 3; }
+  .diagram .new { fill: #fbf0c8; stroke: var(--ink); stroke-width: 3; }
+  .diagram .reg { fill: #2a2a2a; }
+  .diagram .lbl { font: 700 16px var(--body); fill: var(--ink); }
+  .diagram .sm { font: 400 13px var(--body); fill: #555; }
+  .diagram .row { font: 400 24px var(--heading); fill: var(--ink); }
+  .diagram .regl { font: 600 13px var(--body); fill: #3b7fb0; }
+  .diagram .wire { stroke: var(--ink); stroke-width: 2.5; fill: none; }
+  .scroll { overflow-x: auto; }
+  .scroll svg { min-width: 640px; }
+</style>
+</head>
+<body>
+
+<nav class="bar">
+  <a href="../#cmac">&larr; Back</a>
+  <a href="../">Justin Yu</a>
+</nav>
+
+<main>
+  <header class="hero">
+    <span class="tag">ASIC</span>
+    <h1>A 32-MAC dot-product engine, RTL to layout</h1>
+    <p class="lede">A dot-product engine based on NVDLA's CMAC, doing 32 signed 8&times;8 multiply-accumulates per cycle. Taken through synthesis, place and route, static timing, and DRC/LVS sign-off in a 45&nbsp;nm process at its slow corner (0.9&nbsp;V, 125&nbsp;&deg;C).</p>
+    <div class="stats">
+      <div class="stat"><b>45%</b><span>lower area &times; energy &times; delay</span></div>
+      <div class="stat"><b>3.19 ns</b><span>clock, down from 5.2</span></div>
+      <div class="stat"><b>0.25 pJ</b><span>per MAC</span></div>
+      <div class="stat"><b>0 / match</b><span>DRC errors / LVS</span></div>
+    </div>
+  </header>
+
+  <section class="panel">
+    <h2>The metric</h2>
+    <p>The score is core area &times; energy per MAC &times; clock period, so a faster clock only helps if it doesn't cost more energy. The fixed constraints left one knob, the clock period, plus whatever the RTL and the flow could do.</p>
+    <div class="bars" role="img" aria-label="Figure of merit, lower is better: 5.2 ns 3.62e4, 4.2 ns 2.96e4, 3.85 ns 2.76e4, denser placement 2.53e4, carry-save MAC 1.99e4">
+      <div class="bar-row"><span>Original, 5.2 ns</span><div class="bar-track"><div class="bar-fill" style="width:100%"></div></div><b>3.62</b></div>
+      <div class="bar-row"><span>Original, 4.2 ns</span><div class="bar-track"><div class="bar-fill" style="width:81.8%"></div></div><b>2.96</b></div>
+      <div class="bar-row"><span>Original, 3.85 ns</span><div class="bar-track"><div class="bar-fill" style="width:76.2%"></div></div><b>2.76</b></div>
+      <div class="bar-row"><span>97% placement density</span><div class="bar-track"><div class="bar-fill" style="width:69.9%"></div></div><b>2.53</b></div>
+      <div class="bar-row pick"><span>Carry-save, 3.19 ns</span><div class="bar-track"><div class="bar-fill" style="width:55.1%"></div></div><b>1.99</b></div>
+    </div>
+    <p class="sm" style="font-size:15px;color:#555;margin-top:-4px">Figure of merit, &times;10<sup>4</sup>. Lower is better.</p>
+    <ul class="dense">
+      <li><strong>Synthesize loose, lay out tight:</strong> synthesis wire-load models were over 1&nbsp;ns pessimistic, so synthesizing at the target period grew area 40%+. Synthesizing at 5.2&nbsp;ns and placing and routing at the real period won.</li>
+      <li><strong>Useful skew off:</strong> below about 3.1&nbsp;ns, clock-tree useful skew delayed some clocks by about 1&nbsp;ns and caused about 230 reset-removal violations. Turning it off fixed them.</li>
+      <li><strong>Hidden transition violations:</strong> they grow with placement density (3 pins at 90%, 164 at 97%). Fanout limits on the clock tree and a post-route DRV pass made 93% density clean.</li>
+    </ul>
+  </section>
+
+  <section class="panel">
+    <h2>The carry-save MAC</h2>
+    <div class="scroll">
+    <svg class="diagram" viewBox="0 0 920 250" role="img" aria-label="Before: eight ripple-carry multipliers, a register, an adder tree, a register, a copy stage and a register. After: all partial products into one 3:2 tree, registered halfway in carry-save form, then the rest of the tree and one final add.">
+      <defs>
+        <marker id="ar" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#000"/></marker>
+      </defs>
+
+      <text class="row" x="20" y="26">Before</text>
+      <rect class="box" x="20" y="40" width="220" height="64" rx="4"/>
+      <text class="lbl" x="130" y="68" text-anchor="middle">8 multipliers</text>
+      <text class="sm" x="130" y="88" text-anchor="middle">ripple carry, ~3.7 ns path</text>
+      <rect class="reg" x="258" y="40" width="14" height="64"/>
+      <rect class="box" x="292" y="40" width="200" height="64" rx="4"/>
+      <text class="lbl" x="392" y="78" text-anchor="middle">Adder tree</text>
+      <rect class="reg" x="510" y="40" width="14" height="64"/>
+      <rect class="box" x="544" y="40" width="150" height="64" rx="4" style="stroke-dasharray:6 5"/>
+      <text class="lbl" x="619" y="78" text-anchor="middle">Copy stage</text>
+      <rect class="reg" x="712" y="40" width="14" height="64"/>
+      <g class="wire">
+        <path d="M240 72 H254" marker-end="url(#ar)"/><path d="M272 72 H288" marker-end="url(#ar)"/>
+        <path d="M492 72 H506" marker-end="url(#ar)"/><path d="M524 72 H540" marker-end="url(#ar)"/>
+        <path d="M694 72 H708" marker-end="url(#ar)"/><path d="M726 72 H770" marker-end="url(#ar)"/>
+      </g>
+
+      <text class="row" x="20" y="150">After</text>
+      <rect class="new" x="20" y="164" width="220" height="64" rx="4"/>
+      <text class="lbl" x="130" y="192" text-anchor="middle">Partial products</text>
+      <text class="sm" x="130" y="212" text-anchor="middle">Baugh-Wooley, all 8 at once</text>
+      <rect class="new" x="262" y="164" width="200" height="64" rx="4"/>
+      <text class="lbl" x="362" y="192" text-anchor="middle">3:2 tree</text>
+      <text class="sm" x="362" y="212" text-anchor="middle">first half</text>
+      <rect class="reg" x="480" y="164" width="14" height="64"/>
+      <text class="regl" x="487" y="246" text-anchor="middle">carry-save, 82 bits</text>
+      <rect class="new" x="514" y="164" width="200" height="64" rx="4"/>
+      <text class="lbl" x="614" y="192" text-anchor="middle">3:2 tree</text>
+      <text class="sm" x="614" y="212" text-anchor="middle">second half</text>
+      <rect class="new" x="736" y="164" width="130" height="64" rx="4"/>
+      <text class="lbl" x="801" y="202" text-anchor="middle">One add</text>
+      <rect class="reg" x="886" y="164" width="14" height="64"/>
+      <g class="wire">
+        <path d="M240 196 H258" marker-end="url(#ar)"/><path d="M462 196 H476" marker-end="url(#ar)"/>
+        <path d="M494 196 H510" marker-end="url(#ar)"/><path d="M714 196 H732" marker-end="url(#ar)"/>
+        <path d="M866 196 H882" marker-end="url(#ar)"/>
+      </g>
+    </svg>
+    </div>
+    <p>A generator script writes out all eight products as Baugh-Wooley partial products and sums them in one Wallace tree, so there's no carry chain until a single final add. The tree is registered halfway in carry-save form and the copy stage is gone, so latency drops from 5 to 4 cycles. The generator was checked bit-exact in Python, including the &minus;128 corner cases, before any RTL ran on the cluster.</p>
+  </section>
+
+  <p class="back"><a href="../#cmac">&larr; Back to the site</a></p>
+</main>
+</body>
+</html>
